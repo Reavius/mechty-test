@@ -1391,3 +1391,10 @@ small.salst{display:block;margin-top:3px}
 .grfoot{align-items:center;flex-wrap:wrap}
 .grfoot .grwe{width:auto;margin:0;padding:10px 16px;font-size:14px}
 .grfoot .grwe.on{background:var(--accent);color:#16130B;border-color:var(--accent)}
+
+.tkir:has(.tkflag){grid-template-columns:minmax(0,1fr) 4.6em 5em 22px 1.6em}
+.tkflag{display:flex;justify-content:center}
+.tkir .tkflag input{width:18px;height:18px;min-width:0;padding:0;margin:0;accent-color:var(--gold,#c9a44c)}
+.tkchk{display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:13.5px}
+.tkchk input{width:auto;margin-top:3px}
+.tkals{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}

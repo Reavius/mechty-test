@@ -338,6 +338,7 @@ function tkApply(){
   K = M.map(g => ({g: g.g, items: g.items.filter(it => !it._hid)})).filter(g => g.items.length);
   KALL = K.flatMap(g => g.items);
   fillTtk();
+  tkCalcSync();                                                           // калькулятор замесов — по правленым техкартам
   if (typeof labRefresh === "function") labRefresh();                    // доза над QR — по правленой техкарте
   if (mgrGrp === "tk" && !$("mgrTk").hidden) tkDraw();
 }
@@ -374,7 +375,136 @@ function tkDraw(){
 const tkRowHtml = (k, x) => '<li class="tkir"><input type="text" class="tkin" data-k="' + k + '" value="' + esc(x[0] || "") + '" maxlength="80" list="tkIngs" placeholder="Ингредиент" aria-label="Ингредиент">' +
   '<input type="text" class="tkiq" value="' + esc(x[1] == null ? "" : String(x[1]).replace(".", ",")) + '" maxlength="12" inputmode="decimal" placeholder="0" aria-label="Количество">' +
   '<select class="tkiu" aria-label="Единица">' + TK_U.concat(x[2] && !TK_U.includes(x[2]) ? [x[2]] : []).map(u => '<option' + (u === (x[2] || "мл") ? " selected" : "") + '>' + esc(u) + '</option>').join("") + '</select>' +
+  (k === "i" ? '<label class="tkflag" title="Подача: добавляется при подаче (лёд, содовая, игристое) — в премикс и замес не входит"><input type="checkbox" class="tkiv"' + (x[3] === "s" ? " checked" : "") + ' aria-label="При подаче, не в премикс"></label>' : "") +
   '<button type="button" class="link tkdel" data-tkdel="1" aria-label="Убрать строку">×</button></li>';
+
+/* ── для гостей, меню и этикетки ──
+   Та же форма пишет коктейль и в публичные листы «Карта» (состав, аллергены, значок — по ним печатается этикетка) и «Меню» (цена, раздел),
+   те самые, что правятся в «Гостям». Связь — по id: у новой техкарты id карты тот же. Листов ещё нет — блока в форме нет. */
+const TK_AL = ["яйца (белок)", "диоксид серы и сульфиты", "молоко", "глютен (ячменный солод)", "глютен", "орехи", "арахис"];   // как в AL_EN (menu.js)
+const TK_PID = /^[a-z0-9-]{1,40}$/;
+const tkCid = (it, id) => String(it.c || id || it.id || "");
+function tkPubFind(it, id){
+  const cid = tkCid(it, id);
+  if (!pubRaw || !cid) return {cid, pc: null, pm: null};
+  return {cid, pc: pubRaw.items.find(r => r[1] === cid) || null, pm: pubRaw.menu.find(r => r[12] === cid) || null};
+}
+async function tkPubRaw(){
+  const mk = mgrKey();
+  if (!mk) return;
+  const d = await api({mgr: "pubraw", mk});
+  if (d && d.ok) pubRaw = d.none ? null : d;
+}
+const tkLabelComp = rows => rows.map(x => x[0]).join("; ");
+const tkGuestComp = rows => rows.map(x => x[0].toLowerCase()).join(", ");
+function tkGuestVals(){
+  if (!$("tkGon")) return null;
+  const o = {tkGon: $("tkGon").checked, tkAl: [...document.querySelectorAll(".tkal:checked")].map(c => c.value)};
+  ["tkGg", "tkGe", "tkGm", "tkGc", "tkGp", "tkGv", "tkGch", "tkGs", "tkGk"].forEach(k => { o[k] = $(k).value; });
+  return o;
+}
+function tkGuestHtml(it){
+  if (!pubRaw) return '<p class="wnhint">Чтобы коктейль попадал в меню для гостей и на этикетку, сначала перенесите меню в таблицу: «Менеджер» → «Гостям».</p>';
+  const {cid, pc, pm} = tkPubFind(it, tkEd && tkEd.id), g = tkEd.gv || null, hid = pc && pubYes(pc[14]);
+  const val = (k, d) => g && k in g ? g[k] : d, rows = it.i || [];
+  const al = String(pc ? pc[7] : "").toLowerCase();
+  const gr = pubRaw.groups, defG = pc ? pc[0] : (gr.find(x => /коктейл/i.test(x[1] || x[0])) || gr[0] || [""])[0];
+  const icons = [""].concat(typeof LART !== "undefined" ? Object.keys(LART).filter(k => k !== "vine" && k !== "corner") : []);
+  const chs = [...new Set(pubRaw.menu.map(r => r[0]).filter(Boolean))], secs = [...new Set(pubRaw.menu.map(r => r[2]).filter(Boolean))];
+  const on = val("tkGon", pc ? !hid : !tkEd.id), chk = AL => val("tkAl", null) ? val("tkAl", []).includes(AL) : al.includes(AL);
+  return '<details class="incmapd tkg"' + (on ? " open" : "") + '><summary>Для гостей, меню и этикетки' + (pc ? " · в карте" : "") + '</summary>' +
+    '<label class="tkchk"><input type="checkbox" id="tkGon"' + (on ? " checked" : "") + '> <span>Показывать гостям и печатать этикетку (QR ведёт на эту позицию)</span></label>' +
+    '<div class="wo2 mgrd"><div><label class="label" for="tkGg">Раздел «Состава и аллергенов»</label><select id="tkGg">' + gr.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === val("tkGg", defG) ? " selected" : "") + '>' + esc(x[1] || x[0]) + '</option>').join("") + '</select></div>' +
+      '<div><label class="label" for="tkGe">Название EN</label><input type="text" id="tkGe" maxlength="120" value="' + esc(val("tkGe", pc ? pc[3] : "")) + '"></div></div>' +
+    '<label class="label" for="tkGm">Состав для гостей</label><textarea id="tkGm" rows="2" maxlength="600" placeholder="пусто — из ингредиентов">' + esc(val("tkGm", pc ? pc[4] : "")) + '</textarea>' +
+    '<label class="label" for="tkGc">Состав на этикетке (через ;)</label><textarea id="tkGc" rows="3" maxlength="600">' + esc(val("tkGc", pc ? pc[6] : tkLabelComp(rows))) + '</textarea>' +
+    '<p class="wnhint"><button type="button" class="link" data-tkgsync="1">Взять состав из ингредиентов</button> — заменит оба поля состава выше.</p>' +
+    '<p class="label">Аллергены</p><div class="tkals">' + TK_AL.map(a => '<label class="tkchk"><input type="checkbox" class="tkal" value="' + esc(a) + '"' + (chk(a) ? " checked" : "") + '> <span>' + esc(a.charAt(0).toUpperCase() + a.slice(1)) + '</span></label>').join("") + '</div>' +
+    '<div class="wo2 mgrd"><div><label class="label" for="tkGp">Цена</label><input type="text" id="tkGp" inputmode="decimal" maxlength="12" value="' + esc(val("tkGp", pm ? pm[11] : "")) + '" placeholder="пусто — не в меню"></div>' +
+      '<div><label class="label" for="tkGv">Объём, мл</label><input type="text" id="tkGv" inputmode="decimal" maxlength="10" value="' + esc(val("tkGv", pm && pm[9] !== "" ? pm[9] : pc ? pc[9] : "")) + '"></div></div>' +
+    '<div class="wo2 mgrd"><div><label class="label" for="tkGch">Глава меню</label><input type="text" id="tkGch" list="tkChs" maxlength="60" value="' + esc(val("tkGch", pm ? pm[0] : "")) + '"></div>' +
+      '<div><label class="label" for="tkGs">Раздел меню</label><input type="text" id="tkGs" list="tkSecs" maxlength="80" value="' + esc(val("tkGs", pm ? pm[2] : "")) + '"></div></div>' +
+    '<label class="label" for="tkGk">Значок на этикетке</label><select id="tkGk">' + icons.map(k => '<option value="' + esc(k) + '"' + (k === val("tkGk", (pc && pc[11]) || (typeof LICON !== "undefined" && LICON[cid]) || "") ? " selected" : "") + '>' + esc(k || "без значка") + '</option>').join("") + '</select>' +
+    '<datalist id="tkChs">' + chs.map(n => '<option value="' + esc(n) + '">').join("") + '</datalist><datalist id="tkSecs">' + secs.map(n => '<option value="' + esc(n) + '">').join("") + '</datalist></details>';
+}
+/* проверка до сохранения — чтобы техкарта не ушла без меню */
+function tkGuestCheck(){
+  if (!pubRaw || !$("tkGon") || !$("tkGon").checked) return "";
+  const price = $("tkGp").value.trim();
+  if (price && !/^\d+([.,]\d+)?$/.test(price)) return "Цена — числом, например 2900.";
+  const {pm} = tkPubFind(tkEd.it, tkEd.id);
+  if (price && !pm && (!$("tkGch").value.trim() || !$("tkGs").value.trim())) return "Для цены укажите главу и раздел меню.";
+  return "";
+}
+async function tkGuestSave(card, tkId){
+  if (!pubRaw || !$("tkGon")) return "";
+  const v = k => $(k).value.trim(), on = $("tkGon").checked, {cid, pc, pm} = tkPubFind(tkEd.it, tkEd.id || tkId);
+  if (!on && !pc) return "";                                               // не для гостей и в карте не было — нечего писать
+  const cid2 = pc ? cid : TK_PID.test(tkId) ? tkId : cid;
+  const als = [...document.querySelectorAll(".tkal:checked")].map(c => c.value).join(", "), al = als ? als.charAt(0).toUpperCase() + als.slice(1) : "Не выявлены";
+  const vol = pubNum(v("tkGv")), names = card.i.map(x => x[0]), old = KALL.find(x => x.id === tkEd.id);
+  const vol0 = String(pm && pm[9] !== "" ? pm[9] : pc ? pc[9] : ""), volCh = !pc && !pm || v("tkGv") !== vol0;      // объём трогаем, только если его поменяли
+  const row = pc ? pc.slice() : Array.from({length: 22}, () => "");
+  row[0] = v("tkGg"); row[1] = pc ? pc[1] : cid2; if (!pc || !old || card.n !== old.n) row[2] = card.n; row[3] = v("tkGe"); row[4] = v("tkGm") || tkGuestComp(card.i);
+  row[6] = v("tkGc") || tkLabelComp(card.i); row[7] = al; if (!pc || al !== pc[7]) row[8] = typeof alEn === "function" ? alEn(al) : "";
+  if (!pc || volCh) row[9] = vol;
+  if (card.img) row[10] = card.img; row[11] = v("tkGk"); row[14] = on ? "" : "да";
+  if (!pc && !names.length) return "";
+  let same = pubRaw.items.filter(x => x[1] && x[0] === row[0]);
+  let d = await pubPost({mgr: "pubset", t: "c", act: pc ? "set" : "add", key: pc ? pc[1] : "", after: pc ? "" : same.length ? same[same.length - 1][1] : "", row, base: pc || null});
+  if (!d) return "вход менеджера истёк";
+  if (!d.ok) return "карта: " + pubErr(d);
+  const id = pc ? pc[1] : d.key || cid2, price = v("tkGp");
+  if (pm || (on && price)){
+    const ch = v("tkGch") || (pm ? pm[0] : ""), sec = v("tkGs") || (pm ? pm[2] : "");
+    const sib = pubRaw.menu.find(r => r[0] === ch && r[2] === sec) || [];
+    const mr = pm ? pm.slice() : [ch, sib[1] || "", sec, sib[3] || "", sib[4] || "", "", "", "", "", "", sib[10] || "", "", "", "", "", ""];
+    if (pm){ mr[0] = ch; mr[2] = sec; }
+    if (!pm || volCh) mr[9] = vol;
+    mr[11] = price ? pubNum(price) : mr[11]; mr[12] = id; mr[14] = on ? "" : "да";
+    const same = pubRaw.menu.filter(x => x[15] && x[0] === ch && x[2] === sec);
+    d = await pubPost({mgr: "pubset", t: "m", act: pm ? "set" : "add", key: pm ? pm[15] : "", after: pm ? "" : same.length ? same[same.length - 1][15] : "", row: mr, base: pm || null});
+    if (!d) return "вход менеджера истёк";
+    if (!d.ok) return "меню: " + pubErr(d);
+  }
+  pubRaw = null;
+  if (typeof pubFetch === "function") pubFetch();                          // гости и этикетки этого телефона — сразу по новым листам
+  return "";
+}
+
+/* ── калькулятор замесов — из техкарт менеджера ──
+   Премикс коктейля: ингредиенты техкарты без пометки «подача» (только мл и г), выход — «Премикс на порцию», иначе прежний выход ± разница в составе.
+   Замес заготовки или настойки: весь состав и «Выход замеса». Коктейля без премикса в калькуляторе нет, пока не отмечено «Замес в калькуляторе». */
+let calcBase = null, calcOut = null;
+function tkCalcSync(){
+  if (!R || !tkOv || !tkOv.cards || !(tkOv.v >= 2)) return;               // старый Apps Script отбрасывает пометки «подача» — калькулятор не трогаем
+  if (R !== calcOut) calcBase = JSON.parse(JSON.stringify(R));            // свежая шифровка (вход заново) — считаем от неё
+  const G = JSON.parse(JSON.stringify(calcBase)), at = {};
+  G.forEach(g => g.items.forEach((x, k) => { at[x.id] = [g, k]; }));
+  const sum = a => a.filter(x => x[2] === "мл").reduce((t, x) => t + (+x[1] || 0), 0), k0 = {};
+  (TK0 || []).forEach(g => g.items.forEach(x => { k0[x.id] = x; }));
+  tkOv.cards.forEach(c => {
+    if (!c.card || c.hid) return;
+    const cid = (k0[c.id] && k0[c.id].c) || c.id;                         // у заготовок и настоек id техкарты («n-…») не тот, что в калькуляторе — связь в поле c
+    const t = at[cid], twin = t ? t[0].items[t[1]] : null, card = c.card;
+    if (!twin && !card.calc) return;
+    const batch = twin && twin.basis === "batch";
+    const used = batch ? card.i : (card.i || []).filter(x => x[3] !== "s" && (x[2] === "мл" || x[2] === "г") && +x[1] > 0);
+    if (!used.length) return;
+    const rows = used.map(x => [x[0], +x[1], x[2]]);
+    let out;
+    if (batch) out = card.out && +card.out[0] > 0 ? +card.out[0] : twin.out;
+    else if (+card.pre > 0) out = +card.pre;
+    else if (twin){ const old = sum(twin.i); out = Math.round((twin.out + sum(rows) - old) * 1000) / 1000; }
+    else out = Math.round(sum(rows) * 1000) / 1000;
+    const it = Object.assign({}, twin || {id: cid, basis: "por"}, {n: card.n, i: rows, out});
+    if (twin) t[0].items[t[1]] = it;
+    else { const g = G.find(x => x.g === "Премиксы") || G[0]; g.items.push(it); at[cid] = [g, g.items.length - 1]; }
+  });
+  const sel = $("pos") ? $("pos").value : "";
+  R = G; calcOut = R; ALL = R.flatMap(g => g.items);
+  if (calcReady){ fill(); if (sel && ALL.some(r => r.id === sel)){ $("pos").value = sel; buildIngs(); syncInput(); drawCalc(); } }
+}
 function tkFormDraw(){
   const e = tkEd, it = e.it, M = tkMerged(), groups = M.map(g => g.g), ings = [...new Set(M.flatMap(g => g.items.flatMap(x => (x.i || []).concat(x.dec || []).map(y => y[0]))))].sort((a, b) => a.localeCompare(b, "ru"));
   const img = tkPhoto ? tkPhoto.data : it.img || "";
@@ -384,14 +514,16 @@ function tkFormDraw(){
       '<div><label class="label" for="tkN">Название</label><input type="text" id="tkN" maxlength="80" value="' + esc(it.n || "") + '"></div></div>' +
     '<div class="wo2 mgrd"><div><label class="label" for="tkGl">Посуда</label><input type="text" id="tkGl" maxlength="200" value="' + esc(it.glass || "") + '" placeholder="Хайбол 350 мл"></div>' +
       '<div><label class="label" for="tkGa">Украшение</label><input type="text" id="tkGa" maxlength="200" value="' + esc(it.gar || "") + '" placeholder="Долька лайма"></div></div>' +
-    '<p class="label">Состав</p><ul class="olist tkis" id="tkI">' + (it.i || []).map(x => tkRowHtml("i", x)).join("") + '</ul><button type="button" class="link" data-tkadd="i">+ ингредиент</button>' +
+    '<p class="label">Состав</p><ul class="olist tkis" id="tkI">' + (it.i || []).map(x => tkRowHtml("i", x)).join("") + '</ul><button type="button" class="link" data-tkadd="i">+ ингредиент</button><p class="wnhint">Галочка справа от ингредиента — «подача» (лёд, содовая, игристое): в премикс и замес калькулятора не входит.</p>' +
     '<p class="label">Украшение — по граммам (если нужно)</p><ul class="olist tkis" id="tkD">' + (it.dec || []).map(x => tkRowHtml("dec", x)).join("") + '</ul><button type="button" class="link" data-tkadd="dec">+ в украшение</button>' +
     '<div class="wo2 mgrd"><div><label class="label" for="tkOq">Выход замеса (для заготовок)</label><input type="text" id="tkOq" inputmode="decimal" maxlength="10" value="' + esc(it.out ? String(it.out[0]).replace(".", ",") : "") + '" placeholder="пусто — порция"></div>' +
       '<div><label class="label" for="tkOu">Ед. выхода</label><select id="tkOu">' + ["мл", "г", "л", "кг", "шт"].map(u => '<option' + (it.out && it.out[1] === u ? " selected" : "") + '>' + u + '</option>').join("") + '</select></div></div>' +
     '<label class="label" for="tkPre">Премикс на порцию, мл — над QR этикетки</label><input type="text" id="tkPre" inputmode="decimal" maxlength="8" value="' + esc(it.pre ? String(it.pre).replace(".", ",") : "") + '" placeholder="пусто — по рецептуре премикса">' +
+    '<label class="tkchk"><input type="checkbox" id="tkCalc"' + (it.calc ? " checked" : "") + '> <span>Замес в калькуляторе: ингредиенты без пометки «подача» — в премикс, выход — «Премикс на порцию»</span></label>' +
     '<label class="label" for="tkM">Метод</label><textarea id="tkM" rows="4" maxlength="3000" placeholder="Шейк со льдом, двойное процеживание…">' + esc(it.m || "") + '</textarea>' +
     '<p class="label">Фото</p><div class="tkph">' + (img ? '<img src="' + esc(img) + '" alt="Фото: ' + esc(it.n || "") + '">' : '<span class="wnhint">Фото нет</span>') + '</div>' +
     '<div class="refbtns"><label class="link tkfile">Загрузить фото<input type="file" id="tkFile" accept="image/*"></label>' + (img ? '<button type="button" class="link" data-tkpx="1">Убрать фото</button>' : "") + '</div>' +
+    tkGuestHtml(it) +
     '<p class="warn" id="tkMsg" role="status"></p>' +
     '<div class="refbtns"><button type="submit" class="wogo" id="tkSave">Сохранить</button><button type="button" class="link" data-tkx="1">Отмена</button></div>' +
     (e.id ? '<div class="refbtns tkdanger"><button type="button" class="link" data-tkop="' + (it._hid ? "show" : "hide") + '">' + (it._hid ? "Вернуть барменам" : "Скрыть у барменов") + '</button>' +
@@ -399,13 +531,14 @@ function tkFormDraw(){
     '</div></form><datalist id="tkGroups">' + groups.map(g => '<option value="' + esc(g) + '">').join("") + '</datalist><datalist id="tkIngs">' + ings.map(n => '<option value="' + esc(n) + '">').join("") + '</datalist>';
 }
 function tkFormCard(){
-  const rows = id => [...document.querySelectorAll("#" + id + " .tkir")].map(li => [li.querySelector(".tkin").value.trim(), li.querySelector(".tkiq").value.trim().replace(",", "."), li.querySelector(".tkiu").value]).filter(x => x[0]);
+  const rows = id => [...document.querySelectorAll("#" + id + " .tkir")].map(li => { const r = [li.querySelector(".tkin").value.trim(), li.querySelector(".tkiq").value.trim().replace(",", "."), li.querySelector(".tkiu").value]; if (li.querySelector(".tkiv:checked")) r.push("s"); return r; }).filter(x => x[0]);
   const card = {n: $("tkN").value.trim(), i: rows("tkI"), dec: rows("tkD"), glass: $("tkGl").value.trim(), gar: $("tkGa").value.trim(), m: $("tkM").value.trim(),
     img: tkPhoto ? "" : tkEd.it.img || ""};
   const oq = $("tkOq").value.trim().replace(",", ".");
   if (oq) card.out = [+oq, $("tkOu").value];
   const pre = +$("tkPre").value.trim().replace(",", ".");
   card.pre = pre > 0 ? pre : 0;                                            // 0 — доза по рецептуре премикса
+  if ($("tkCalc") && $("tkCalc").checked) card.calc = 1;                   // замес — в калькулятор
   return card;
 }
 /* фото — до 1000 пикселей по длинной стороне, JPEG */
@@ -432,7 +565,7 @@ $("mgrTk").addEventListener("input", e => { if (e.target.id === "tkQ"){ tkQ = e.
 $("mgrTk").addEventListener("change", async e => {
   if (e.target.id !== "tkFile" || !e.target.files[0]) return;
   try { tkPhoto = {data: await tkShrink(e.target.files[0])}; } catch (err) { $("tkMsg").textContent = "Не удалось прочитать фото — выберите JPEG или PNG."; return; }
-  const keep = tkFormCard(); Object.assign(tkEd.it, keep, {img: tkEd.it.img}); tkEd.g = $("tkG").value.trim();
+  const keep = tkFormCard(); Object.assign(tkEd.it, keep, {img: tkEd.it.img}); tkEd.g = $("tkG").value.trim(); tkEd.gv = tkGuestVals();
   tkFormDraw();
 });
 $("mgrTk").addEventListener("click", async e => {
@@ -440,15 +573,20 @@ $("mgrTk").addEventListener("click", async e => {
   if (!b) return;
   if (b.dataset.tkr) return tkLoad();
   if (b.dataset.tkh){ tkHid = !tkHid; return tkDraw(); }
-  if (b.dataset.tkn){ tkEd = {id: "", g: "", it: {n: "", i: [["", "", "мл"]]}}; tkPhoto = null; buzz(8); return tkDraw(); }
+  if (b.dataset.tkn){ await tkPubRaw(); tkEd = {id: "", g: "", it: {n: "", i: [["", "", "мл"]]}}; tkPhoto = null; buzz(8); return tkDraw(); }
   if (b.dataset.tke){
+    await tkPubRaw();
     const M = tkMerged(), g = M.find(x => x.items.some(y => y.id === b.dataset.tke)), it = g.items.find(y => y.id === b.dataset.tke);
-    tkEd = {id: it.id, g: g.g, it: JSON.parse(JSON.stringify(it))}; tkPhoto = null; buzz(8); tkDraw(); window.scrollTo({top: $("mgrTk").getBoundingClientRect().top + scrollY - 80}); return;
+    tkEd = {id: it.id, g: g.g, it: JSON.parse(JSON.stringify(it))}; tkPhoto = null;
+    /* у коктейля уже есть премикс в калькуляторе: всё, чего в нём нет (содовая, лёд), сразу помечено «подача» — правка не затянет это в премикс */
+    const tw = (ALL || []).find(r => r.id === (it.c || it.id) && r.basis === "por");
+    if (tw && !(it.i || []).some(x => x[3])) tkEd.it.i = it.i.map(x => tw.i.some(y => y[0] === x[0]) ? x : x.slice(0, 3).concat("s")); buzz(8); tkDraw(); window.scrollTo({top: $("mgrTk").getBoundingClientRect().top + scrollY - 80}); return;
   }
   if (b.dataset.tkx){ tkEd = null; tkPhoto = null; return tkDraw(); }
+  if (b.dataset.tkgsync){ const i = tkFormCard().i; $("tkGc").value = tkLabelComp(i); $("tkGm").value = tkGuestComp(i); return; }
   if (b.dataset.tkadd){ $(b.dataset.tkadd === "i" ? "tkI" : "tkD").insertAdjacentHTML("beforeend", tkRowHtml(b.dataset.tkadd, ["", "", b.dataset.tkadd === "i" ? "мл" : "г"])); return; }
   if (b.dataset.tkdel){ b.closest("li").remove(); return; }
-  if (b.dataset.tkpx){ const keep = tkFormCard(); Object.assign(tkEd.it, keep, {img: ""}); tkEd.g = $("tkG").value.trim(); tkPhoto = null; return tkFormDraw(); }
+  if (b.dataset.tkpx){ const keep = tkFormCard(); Object.assign(tkEd.it, keep, {img: ""}); tkEd.g = $("tkG").value.trim(); tkEd.gv = tkGuestVals(); tkPhoto = null; return tkFormDraw(); }
   if (b.dataset.tkop){
     if (b.dataset.tkop === "reset" && !confirm(tkEd.it._new ? "Удалить эту техкарту?" : "Вернуть техкарту как было? Правки пропадут.")) return;
     const d = await tkPost({mgr: "tkset", op: b.dataset.tkop, id: tkEd.id});
@@ -464,6 +602,8 @@ $("mgrTk").addEventListener("submit", async e => {
   if (!g || !card.n){ $("tkMsg").textContent = "Укажите группу и название."; (g ? $("tkN") : $("tkG")).focus(); return; }
   if (!card.i.length){ $("tkMsg").textContent = "Добавьте хотя бы один ингредиент."; return; }
   if (card.i.concat(card.dec).some(x => x[1] !== "" && !/^\d+(\.\d+)?$/.test(x[1]))){ $("tkMsg").textContent = "Количество — числом, например 40 или 0,5."; return; }
+  const gerr = tkGuestCheck();
+  if (gerr){ $("tkMsg").textContent = gerr; return; }
   $("tkSave").disabled = true; $("tkMsg").textContent = "Сохраняем…";
   if (tkPhoto){
     const ph = await tkPost({mgr: "tkphoto", id: tkEd.id || "new", type: "image/jpeg", data: tkPhoto.data});
@@ -472,6 +612,7 @@ $("mgrTk").addEventListener("submit", async e => {
   }
   const d = await tkPost({mgr: "tkset", op: "set", id: tkEd.id, g, card});
   if (!d){ $("tkSave").disabled = false; return; }
+  const ge = await tkGuestSave(card, d.id);                                // те же правки — в «Карту» и «Меню» для гостей и этикеток
   tkOv = d; tkEd = null; tkPhoto = null; buzz(14); tkApply(); tkDraw();
-  $("tkMsg").textContent = "Сохранено ✓ Бармены увидят после обновления страницы.";
+  $("tkMsg").textContent = ge ? "Техкарта сохранена, но гостям и этикетке не ушло — " + ge + ". Откройте техкарту и сохраните ещё раз." : "Сохранено ✓ Бармены увидят после обновления страницы.";
 });

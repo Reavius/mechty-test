@@ -2720,7 +2720,7 @@ function tkList() {
     try { card = String(r[3]).trim() ? JSON.parse(String(r[3])) : null; } catch (e) { card = null; }
     cards.push({ id: id, g: String(r[1]).trim(), card: card, hid: /^(да|1|true|x|\+)$/i.test(String(r[4]).trim()) });
   });
-  const out = { ok: true, cards: cards };
+  const out = { ok: true, cards: cards, v: 2 };                           // v 2 — хранит пометки «подача», pre и calc: сайт считает калькулятор по техкартам
   try { cache.put("tk", JSON.stringify(out), 300); } catch (e) {}
   return out;
 }
@@ -2728,14 +2728,16 @@ function tkList() {
 function tkCard(c) {
   if (!c || typeof c !== "object") return null;
   const txt = (v, n) => clean(v, n).replace(/^'/, "");
-  const rows = (a, n) => (Array.isArray(a) ? a : []).slice(0, n).map(x => Array.isArray(x) ? [txt(x[0], 80), String(x[1] == null ? "" : x[1]).trim().replace(",", ".").slice(0, 12), txt(x[2], 12)] : null)
-    .filter(x => x && x[0]).map(x => [x[0], /^-?\d+(\.\d+)?$/.test(x[1]) ? round3(+x[1]) : x[1], x[2]]);
+  const rows = (a, n) => (Array.isArray(a) ? a : []).slice(0, n).map(x => Array.isArray(x) ? [txt(x[0], 80), String(x[1] == null ? "" : x[1]).trim().replace(",", ".").slice(0, 12), txt(x[2], 12), x[3] === "s" ? "s" : ""] : null)
+    .filter(x => x && x[0]).map(x => [x[0], /^-?\d+(\.\d+)?$/.test(x[1]) ? round3(+x[1]) : x[1], x[2]].concat(x[3] ? ["s"] : []));   // «s» — добавляется при подаче, не в премикс
   const out = { n: txt(c.n, 80), i: rows(c.i, 40) };
   if (!out.n) return null;
   const dec = rows(c.dec, 20); if (dec.length) out.dec = dec;
   ["gar", "glass"].forEach(k => { const v = txt(c[k], 200); if (v) out[k] = v; });
   const m = String(c.m == null ? "" : c.m).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim().slice(0, 3000); if (m) out.m = m;
   if (Array.isArray(c.out) && num(c.out[0]) > 0) out.out = [round3(num(c.out[0])), txt(c.out[1], 10) || "мл"];
+  if (num(c.pre) > 0) out.pre = round3(num(c.pre));       // премикс на порцию, мл — доза над QR этикетки и выход замеса в калькуляторе
+  if (c.calc) out.calc = 1;                               // замес этого коктейля — в калькулятор
   const img = String(c.img || "").trim();
   if (/^https:\/\/lh3\.googleusercontent\.com\/d\/[\w-]{10,}$/.test(img) || /^photos\/[\w-]+\.(webp|jpg|png)$/.test(img)) out.img = img;
   return out;
