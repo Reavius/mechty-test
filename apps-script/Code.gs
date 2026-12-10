@@ -1369,9 +1369,13 @@ function doPost(e) {
   MEMO = {};
   let p = {};
   try { p = JSON.parse(e && e.postData ? e.postData.contents : "{}"); } catch (err) { return jsonOut({ error: "bad" }); }
+  /* отправитель пушей (GitHub Actions) приходит со своим секретом, не с паролем бара */
+  if (p.push === "state" || p.push === "drop") return jsonOut(!pushSecretOk(p.secret) ? { error: "denied" } : p.push === "state" ? pushState() : pushDrop(p));
   if (!tokenOk(p.token)) return jsonOut({ error: "denied" });
   try {
     journalPin();
+    if (p.push === "sub") return jsonOut(pushSub(p));
+    if (p.push === "unsub") return jsonOut(pushUnsub(p));
     if (p.wo === "save") return jsonOut(woSave(p));
     if (p.wo === "rec") return jsonOut(woSave(p, true));
     if (p.order === "send") return jsonOut(orderSave(p));
@@ -4554,5 +4558,87 @@ function graph(p) {
     }
     SpreadsheetApp.flush();
     return { ok: true, weeks: grWeeksOut(rows, w => !!touched[w]), past: past };
+  } finally { lock.releaseLock(); }
+}
+
+/* ── пуши: напоминание, что температуры холодильников не внесены ──
+   Подписки — лист «Пуш-подписки» (адрес, ключи, кто, когда): каждый телефон с сайта «На экран Домой» подписывается сам.
+   Рассылает отправитель (GitHub Actions, push/send.mjs): приходит со своим секретом PUSH_SECRET (Свойства скрипта), спрашивает
+   состояние журнала (pushState) и удаляет подписки, которые перестали работать (pushDrop). Что считать «не внесено» —
+   как на сайте: начало смены — у каждого холодильника и замера, конец — у каждого холодильника (у склада его нет);
+   «не работали» закрывает оба; только рабочие дни (чт–сб) и не раньше старта журнала. */
+const PUSH_SHEET = "Пуш-подписки", PUSH_HEAD = ["Адрес", "p256dh", "auth", "Кто", "Когда"];
+function pushSecretOk(secret) {
+  const want = PropertiesService.getScriptProperties().getProperty("PUSH_SECRET") || "", got = String(secret || "");
+  if (want.length < 16 || got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0;
+}
+function pushSheet(ss) {
+  let sh = ss.getSheetByName(PUSH_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(PUSH_SHEET);
+    sh.getRange(1, 1, 1, PUSH_HEAD.length).setValues([PUSH_HEAD]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+const pushKeyOk = v => /^[A-Za-z0-9_-]{16,200}$/.test(String(v || ""));
+const pushUrlOk = u => /^https:\/\/[a-z0-9.-]+\/[\x21-\x7e]{10,700}$/i.test(String(u || ""));
+function pushFind(sh, endpoint) {
+  const last = sh.getLastRow();
+  if (last < 2) return 0;
+  const a = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (let i = 0; i < a.length; i++) if (String(a[i][0]) === endpoint) return i + 2;
+  return 0;
+}
+function pushSub(p) {
+  const s = p.sub || {}, k = s.keys || {}, endpoint = String(s.endpoint || "");
+  if (!pushUrlOk(endpoint) || !pushKeyOk(k.p256dh) || !pushKeyOk(k.auth)) return { error: "bad" };
+  const lock = lockOrBusy(10000);
+  try {
+    const sh = pushSheet(SpreadsheetApp.getActiveSpreadsheet()), row = pushFind(sh, endpoint);
+    if (!row && sh.getLastRow() > 200) return { error: "full" };
+    const vals = [[endpoint, String(k.p256dh), String(k.auth), clean(p.who, 60), new Date()]];
+    if (row) sh.getRange(row, 1, 1, 5).setValues(vals); else sh.appendRow(vals[0]);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+function pushUnsub(p) {
+  const endpoint = String((p.sub || {}).endpoint || p.endpoint || "");
+  if (!pushUrlOk(endpoint)) return { error: "bad" };
+  const lock = lockOrBusy(10000);
+  try {
+    const sh = pushSheet(SpreadsheetApp.getActiveSpreadsheet()), row = pushFind(sh, endpoint);
+    if (row) sh.deleteRow(row);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+function pushState() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), day = frDayKey(), meta = frMeta();
+  const out = { ok: true, day: day, time: Utilities.formatDate(new Date(), TZ, "HH:mm"), work: frWork(day) && day >= FR_START, total: meta.length, missS: [], missE: [], subs: [] };
+  if (out.work && meta.length) {
+    const r = frRead(frSheet(ss), day.slice(0, 7), {});
+    meta.forEach(f => {
+      const d = (r[f.id] || {})[day] || {};
+      if (d.off) return;                                                // «не работали» закрывает день
+      if (!d.s) out.missS.push(f.n);
+      if (!f.room && !d.e) out.missE.push(f.n);
+    });
+  }
+  const sh = pushSheet(ss), last = sh.getLastRow();
+  if (last > 1) out.subs = sh.getRange(2, 1, last - 1, 4).getValues().filter(r => r[0]).map(r => ({ endpoint: String(r[0]), p256dh: String(r[1]), auth: String(r[2]), who: String(r[3]) }));
+  return out;
+}
+function pushDrop(p) {
+  const gone = (Array.isArray(p.endpoints) ? p.endpoints : []).slice(0, 200).map(String);
+  if (!gone.length) return { ok: true, n: 0 };
+  const lock = lockOrBusy(10000);
+  try {
+    const sh = pushSheet(SpreadsheetApp.getActiveSpreadsheet());
+    let n = 0;
+    gone.forEach(e => { const row = pushFind(sh, e); if (row) { sh.deleteRow(row); n++; } });
+    return { ok: true, n: n };
   } finally { lock.releaseLock(); }
 }

@@ -180,6 +180,58 @@ async function frPost(body){
   } catch (e) { return {error: "net"}; }
 }
 
+/* ── напоминания: пуш «не внесены температуры» ──
+   Работает на iPhone (iOS 16.4+), если сайт добавлен на экран «Домой» и открыт оттуда; разрешение просим по нажатию кнопки.
+   Подписка телефона — в лист «Пуш-подписки» (Apps Script), рассылает push/send.mjs по расписанию GitHub Actions. */
+const PUSH_KEY = "BDADPDRlUpQEs9SI7dAYzJw4tZ-fxDTRvv42BDLh7LzS9IG-dE9_HLfmnHOi92ip1iwPoYwYpwhKPf2Xz8a_X40";
+const frPushCan = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const frIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const frStandalone = () => navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+const frKey64 = s => Uint8Array.from(atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+let frPushSynced = false, frPushMsg = "";
+async function frPushDraw(){
+  const box = $("frPush");
+  if (!box) return;
+  let h = "";
+  if (!frPushCan()) h = frIos() && !frStandalone() ? "Чтобы получать напоминания о температурах, добавьте сайт на экран «Домой» (кнопка «Поделиться» → «На экран Домой») и откройте его оттуда." : "";
+  else if (Notification.permission === "denied") h = "Уведомления выключены в настройках телефона: Настройки → Уведомления → этот сайт.";
+  else {
+    let sub = null;
+    try { sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch (e) {}
+    if (sub && Notification.permission === "granted"){
+      if (!frPushSynced){ frPushSynced = true; frPost({push: "sub", sub: sub.toJSON(), who: me ? me.name : ""}); }          // адрес мог смениться — обновим в таблице
+      h = "🔔 Напоминания о температурах включены на этом телефоне. <button type=\"button\" class=\"link\" id=\"frPushOff\">Выключить</button>";
+    } else h = '<button type="button" class="wogo" id="frPushOn">Включить напоминания о температурах</button><span class="frpushn">Придёт, если к вечеру не внесено начало смены или ночью — конец.</span>';
+  }
+  if (frPushMsg) h += ' <span class="frpushm" role="status">' + esc(frPushMsg) + "</span>";
+  box.innerHTML = h; box.hidden = !h;
+}
+async function frPushOn(){
+  frPushMsg = "";
+  try {
+    if (await Notification.requestPermission() !== "granted"){ frPushMsg = "Без разрешения уведомления не придут."; return frPushDraw(); }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: frKey64(PUSH_KEY)});
+    const d = await frPost({push: "sub", sub: sub.toJSON(), who: me ? me.name : ""});
+    if (!d.ok){ frPushMsg = d.error === "net" ? "Нет связи — попробуйте ещё раз." : "Таблица не приняла подписку: обновите Apps Script."; await sub.unsubscribe(); }
+    else frPushSynced = true;
+  } catch (e) { frPushMsg = "Не получилось включить: " + (e && e.message || e); }
+  frPushDraw();
+}
+async function frPushOff(){
+  frPushMsg = "";
+  try {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub){ await frPost({push: "unsub", sub: {endpoint: sub.endpoint}}); await sub.unsubscribe(); }
+    frPushSynced = false;
+  } catch (e) { frPushMsg = "Не получилось выключить."; }
+  frPushDraw();
+}
+document.addEventListener("click", e => {
+  if (e.target.closest && e.target.closest("#frPushOn")) frPushOn();
+  else if (e.target.closest && e.target.closest("#frPushOff")) frPushOff();
+});
+
 /* показания — в таблицу по порядку: несколько от одного бармена (обход) — одним запросом, одно — как раньше;
    старый Apps Script без пачки — по одному. День закрылся, пока ждали связи, — не пройдёт и покажется отдельно */
 async function frFlush(){
@@ -222,7 +274,7 @@ const frEnsure = () => { if (!frSt) frSt = ckj(FRS, null); if (!frSt || !frSt.m)
 function frInit(){
   frEnsure(); frAsk = {};
   if (frWant){ const f = frGet(frWant); frWant = ""; if (f){ frZone = f.z; frId = f.id; frM = ""; frWalkOff(); } }
-  frDraw(); frLoad();
+  frDraw(); frLoad(); frPushDraw();
   if (frM && frM !== frCurM()) frLoad(frM);
   if (!frTimer){
     frTimer = setInterval(() => { if (sect === "fr" && R && !document.hidden && !frBusy && !frTyping()) frLoad(); }, 60e3);

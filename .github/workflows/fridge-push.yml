@@ -1,0 +1,44 @@
+name: Напоминание о холодильниках
+
+# Время — UTC; в Астане (UTC+5): начало смены — 15:30, 16:30 … 22:30; конец смены — с 01:00 каждые 30 минут до 08:00.
+# Рассылает только если в журнале чего-то не внесено (push/send.mjs). Запуск вручную: «Run workflow», «test» — проверочное уведомление.
+on:
+  schedule:
+    - cron: "30 10-17 * * *"
+    - cron: "0,30 20-23 * * *"
+    - cron: "0,30 0-2 * * *"
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Отправить проверочное уведомление всем подписанным"
+        type: boolean
+        default: false
+
+concurrency:
+  group: fridge-push
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: push/package-lock.json
+      - run: npm ci --prefix push
+      - run: node push/send.mjs
+        env:
+          APPS_URL: ${{ secrets.APPS_URL }}
+          PUSH_SECRET: ${{ secrets.PUSH_SECRET }}
+          VAPID_PUBLIC: ${{ secrets.VAPID_PUBLIC }}
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          PUSH_TEST: ${{ inputs.test }}

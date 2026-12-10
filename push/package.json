@@ -1,0 +1,8 @@
+{
+  "name": "mechty-fridge-push",
+  "private": true,
+  "type": "module",
+  "description": "Напоминание бартендерам: температуры холодильников не внесены (GitHub Actions → Web Push)",
+  "scripts": { "test": "node test.mjs" },
+  "dependencies": { "web-push": "3.6.7" }
+}

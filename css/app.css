@@ -1398,3 +1398,7 @@ small.salst{display:block;margin-top:3px}
 .tkchk{display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:13.5px}
 .tkchk input{width:auto;margin-top:3px}
 .tkals{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.frpush{margin:0 0 14px;font-size:14px;line-height:1.5;color:var(--muted)}
+.frpush .wogo{display:inline-block;width:auto;padding:10px 16px}
+.frpushn{display:block;margin-top:6px;font-size:13px}
+.frpushm{color:var(--gold,#c9a44c)}

@@ -82,6 +82,24 @@ function page(e){
   });
 }
 
+/* пуш-напоминание о холодильниках (push/send.mjs): показываем всегда — iOS требует, чтобы каждый пуш что-то показал; tag заменяет прежнее такое же */
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = {body: e.data ? e.data.text() : ""}; }
+  e.waitUntil(self.registration.showNotification(d.title || "Бар «Мечты»", {
+    body: d.body || "Откройте журнал холодильников.", tag: d.tag || "fridges", renotify: true,
+    icon: "icons/icon-192.png", badge: "icons/favicon-32.png", data: {url: d.url || "./"},
+  }));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || "./", self.registration.scope).href;
+  e.waitUntil(clients.matchAll({type: "window", includeUncontrolled: true}).then(list => {
+    const open = list.find(c => c.url.startsWith(self.registration.scope));
+    return open ? open.focus() : clients.openWindow(url);
+  }));
+});
+
 /* сеть мимо HTTP-кэша; удачный ответ — в кэш; без сети — из кэша */
 function fresh(req, key){
   return fetch(req, {cache: "no-cache"}).then(res => {
