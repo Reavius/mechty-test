@@ -1402,3 +1402,15 @@ small.salst{display:block;margin-top:3px}
 .frpush .wogo{display:inline-block;width:auto;padding:10px 16px}
 .frpushn{display:block;margin-top:6px;font-size:13px}
 .frpushm{color:var(--gold,#c9a44c)}
+
+/* окна поверх экрана: «включите уведомления» (не закрывается) и «Внимание — внесите холодильники» */
+.frov{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(7,8,10,.86);overflow:auto}
+.frovb{width:100%;max-width:420px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px 20px;box-shadow:0 18px 48px rgba(0,0,0,.5)}
+.frovb h2{margin:0 0 10px;font-family:var(--display);font-size:26px;font-weight:600;line-height:1.15}
+.frovb p{margin:0 0 12px;font-size:15px;line-height:1.5}
+.frovb .frovm{color:var(--muted);font-size:14px}
+.frovb .wogo{margin-top:6px}
+.frovbt{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+.frovbt button{font-family:var(--sans);font-size:16px;font-weight:700;padding:14px 16px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.frovy{background:#F2C230;color:#1a1500}
+.frovr{background:var(--red);color:#fff}

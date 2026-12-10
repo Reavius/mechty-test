@@ -35,6 +35,7 @@ function setSect(s){
   if (s === "open" && R) ckInit();
   if (s === "rev" && R) rkindLoad();
   if (s === "mgr" && R) mgrInit();
+  if (s !== "fr") $("frGate").hidden = true;
   if (s === "fr" && R) frInit();
   if (s === "gr" && R) grInit();
   $("btTitle").innerHTML = SECT[s][0];

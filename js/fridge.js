@@ -189,22 +189,40 @@ const frIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.p
 const frStandalone = () => navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
 const frKey64 = s => Uint8Array.from(atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 let frPushSynced = false, frPushMsg = "";
+/* окно «включите уведомления»: на экране «Холодильники» без подписки закрыть нельзя; нет поддержки (не iPhone) — не мешаем */
+function frGateDraw(g){
+  const w = $("frGate");
+  if (!g || sect !== "fr" || !R){ w.hidden = true; return; }
+  $("frGateB").innerHTML = "<p>Чтобы продолжить работу, включите уведомления: так придёт напоминание, если температуры не внесены.</p>" + g;
+  const was = w.hidden; w.hidden = false;
+  if (was){ const b = $("frGateOn"); if (b) b.focus(); }
+}
 async function frPushDraw(){
   const box = $("frPush");
   if (!box) return;
-  let h = "";
-  if (!frPushCan()) h = frIos() && !frStandalone() ? "Чтобы получать напоминания о температурах, добавьте сайт на экран «Домой» (кнопка «Поделиться» → «На экран Домой») и откройте его оттуда." : "";
-  else if (Notification.permission === "denied") h = "Уведомления выключены в настройках телефона: Настройки → Уведомления → этот сайт.";
+  let h = "", g = "";
+  if (!frPushCan()){
+    if (frIos() && !frStandalone()) h = "Чтобы получать напоминания о температурах, добавьте сайт на экран «Домой» (кнопка «Поделиться» → «На экран Домой») и откройте его оттуда.";
+    if (h) g = '<p class="frovm">' + h + "</p>";
+  }
+  else if (Notification.permission === "denied"){
+    h = "Уведомления выключены в настройках телефона: Настройки → Уведомления → этот сайт.";
+    g = '<p class="frovm">Вы запретили уведомления. Включите их в настройках телефона: <b>Настройки → Уведомления → это приложение</b> (на Android — значок сайта → Уведомления), затем вернитесь сюда.</p>';
+  }
   else {
     let sub = null;
     try { sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); } catch (e) {}
     if (sub && Notification.permission === "granted"){
       if (!frPushSynced){ frPushSynced = true; frPost({push: "sub", sub: sub.toJSON(), who: me ? me.name : ""}); }          // адрес мог смениться — обновим в таблице
-      h = "🔔 Напоминания о температурах включены на этом телефоне. <button type=\"button\" class=\"link\" id=\"frPushOff\">Выключить</button>";
-    } else h = '<button type="button" class="wogo" id="frPushOn">Включить напоминания о температурах</button><span class="frpushn">Придёт, если к вечеру не внесено начало смены или ночью — конец.</span>';
+      h = "🔔 Напоминания о температурах включены на этом телефоне.";
+    } else {
+      g = '<button type="button" class="wogo" id="frGateOn">Включить</button>';
+      h = '<button type="button" class="wogo" id="frPushOn">Включить напоминания о температурах</button><span class="frpushn">Придёт, если к вечеру не внесено начало смены или ночью — конец.</span>';
+    }
   }
-  if (frPushMsg) h += ' <span class="frpushm" role="status">' + esc(frPushMsg) + "</span>";
+  if (frPushMsg){ h += ' <span class="frpushm" role="status">' + esc(frPushMsg) + "</span>"; if (g) g += '<p class="frovm" role="status">' + esc(frPushMsg) + "</p>"; }
   box.innerHTML = h; box.hidden = !h;
+  frGateDraw(g);
 }
 async function frPushOn(){
   frPushMsg = "";
@@ -218,19 +236,42 @@ async function frPushOn(){
   } catch (e) { frPushMsg = "Не получилось включить: " + (e && e.message || e); }
   frPushDraw();
 }
-async function frPushOff(){
-  frPushMsg = "";
-  try {
-    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-    if (sub){ await frPost({push: "unsub", sub: {endpoint: sub.endpoint}}); await sub.unsubscribe(); }
-    frPushSynced = false;
-  } catch (e) { frPushMsg = "Не получилось выключить."; }
-  frPushDraw();
-}
 document.addEventListener("click", e => {
-  if (e.target.closest && e.target.closest("#frPushOn")) frPushOn();
-  else if (e.target.closest && e.target.closest("#frPushOff")) frPushOff();
+  const c = e.target.closest && e.target.closest("#frPushOn, #frGateOn, #frAttnGo, #frAttnX");
+  if (!c) return;
+  if (c.id === "frAttnGo"){ $("frAttn").hidden = true; showView("bt"); setSect("fr"); }
+  else if (c.id === "frAttnX") $("frAttn").hidden = true;
+  else frPushOn();
 });
+
+/* «Внимание»: при входе (и при возвращении в приложение, не чаще раза в 15 минут), если по времени смены температуры ещё не внесены.
+   Начало смены — с 15:30 в чт–вс; конец — с 01:00 (чт, вс) или 04:00 (пт, сб). «Не работали» не считается */
+let frAttnAt = 0;
+function frDue(){
+  if (!frSt || frEarly() || frSt.day !== frDayNow()) return null;
+  const day = frDayNow(), dow = new Date(day + "T12:00:00Z").getUTCDay();
+  if ([4, 5, 6, 0].indexOf(dow) < 0) return null;
+  const t = new Date(Date.now() + 5 * 3600e3), m = t.getUTCHours() * 60 + t.getUTCMinutes(), since = m >= 840 ? m : m + 1440;
+  const needS = since >= 930, needE = since >= ([4, 0].indexOf(dow) >= 0 ? 1500 : 1680), mo = frSt.m[day.slice(0, 7)] || {}, due = {s: 0, e: 0};
+  for (const f of FR){
+    if ((((mo[f.id] || {})[day]) || {}).off) continue;
+    const r = frRec(f.id, day);
+    if (needS && !r.s) due.s++;
+    if (needE && !f.room && !r.e) due.e++;
+  }
+  return due;
+}
+async function frAttn(){
+  if (!R || !me || sect === "fr" || !$("frAttn").hidden || Date.now() - frAttnAt < 15 * 60e3) return;
+  await frLoad();
+  if (frState !== "ok" || !R || sect === "fr" || !$("frAttn").hidden) return;
+  const d = frDue();
+  if (!d || !(d.s + d.e)) return;
+  $("frAttnL").textContent = "Не внесено: " + [d.s ? "начало смены — " + d.s : "", d.e ? "конец смены — " + d.e : ""].filter(Boolean).join(", ") + ".";
+  $("frAttn").hidden = false; frAttnAt = Date.now();
+  $("frAttnGo").focus();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) frAttn(); });
 
 /* показания — в таблицу по порядку: несколько от одного бармена (обход) — одним запросом, одно — как раньше;
    старый Apps Script без пачки — по одному. День закрылся, пока ждали связи, — не пройдёт и покажется отдельно */

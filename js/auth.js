@@ -193,6 +193,7 @@ function enter(p, name, email){
   if (!logged){ logged = true; report(); }
   woKick(true);                                               // акты, не ушедшие на Диск раньше, — сразу
   wnBadgeStart();                                             // новое в заметке к списанию — цифрой на кнопке
+  frAttn();                                                   // температуры не внесены — «Внимание»
 }
 
 async function goBt(){
@@ -277,6 +278,7 @@ $("refresh").addEventListener("click", refreshLog);
 /* ── вкладки ── */
 function showView(v){
   if (v !== "bt" && typeof btNav === "function") btNav(false);              // ушли из «Бартендерам» — шторка закрыта
+  if (v !== "bt"){ $("frGate").hidden = true; $("frAttn").hidden = true; }
   const bt = v === "bt", fr = v === "fr";                      // fr — журнал холодильника по QR, без входа
   $("viewBar").hidden = bt || fr;
   $("viewBt").hidden = !bt;
