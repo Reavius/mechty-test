@@ -4617,7 +4617,8 @@ function pushUnsub(p) {
 }
 function pushState() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), day = frDayKey(), meta = frMeta();
-  const out = { ok: true, day: day, time: Utilities.formatDate(new Date(), TZ, "HH:mm"), work: day >= FR_START,                                   // какие дни — решает отправитель (push/send.mjs), не FR_WORK журнала total: meta.length, missS: [], missE: [], subs: [] };
+  /* work — только «журнал уже начался»: по каким дням слать, решает отправитель (push/send.mjs), а не FR_WORK журнала */
+  const out = { ok: true, day: day, time: Utilities.formatDate(new Date(), TZ, "HH:mm"), work: day >= FR_START, total: meta.length, missS: [], missE: [], subs: [] };
   if (out.work && meta.length) {
     const r = frRead(frSheet(ss), day.slice(0, 7), {});
     meta.forEach(f => {
