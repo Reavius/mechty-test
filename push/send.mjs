@@ -7,16 +7,22 @@ import { fileURLToPath } from "node:url";
 const OFFSET = 5 * 3600e3;                         // Астана
 const hourAt = d => new Date(d.getTime() + OFFSET).getUTCHours();
 
-/* какое напоминание сейчас: «s» — начало смены (15:30–22:30), «e» — конец смены (01:00–08:00); расписание — в workflow, здесь только по часу,
+/* какое напоминание сейчас: «s» — начало смены (15:30–22:30), «e» — конец смены (04:00–08:00); расписание — в workflow, здесь только по часу,
    чтобы опоздавший на минуты запуск GitHub всё равно попал в своё окно */
-export const kindAt = d => { const h = hourAt(d); return h >= 15 && h <= 22 ? "s" : h >= 0 && h <= 8 ? "e" : ""; };
+export const kindAt = d => { const h = hourAt(d); return h >= 15 && h <= 22 ? "s" : h >= 4 && h <= 8 ? "e" : ""; };
+
+/* дни смен: начало — чт, пт, сб (так же рабочие дни журнала); конец смены напоминаем только утром сб и вс — это смены пт и сб (день смены — пт, сб) */
+const START_DAYS = [4, 5, 6], END_DAYS = [5, 6];
+const dow = day => new Date(day + "T12:00:00Z").getUTCDay();
 
 const word = (n, a, b, c) => { const m = n % 100, k = n % 10; return n + " " + (m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c); };
 
 /* что слать (или null): state — ответ Apps Script (pushState) */
 export function plan(state, now) {
   if (!state || !state.ok || !state.work) return null;
-  const kind = kindAt(now), miss = kind === "s" ? state.missS : kind === "e" ? state.missE : [];
+  const kind = kindAt(now), d = dow(state.day);
+  if (kind === "s" ? !START_DAYS.includes(d) : kind === "e" ? !END_DAYS.includes(d) : true) return null;
+  const miss = kind === "s" ? state.missS : state.missE;
   if (!miss || !miss.length) return null;
   return {
     kind,
