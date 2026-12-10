@@ -1398,3 +1398,13 @@ small.salst{display:block;margin-top:3px}
 .tkchk{display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:13.5px}
 .tkchk input{width:auto;margin-top:3px}
 .tkals{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+
+/* «Внимание — внесите температуры холодильников»: закрывает экран, пока не нажмут крестик или «Перейти» */
+.frov{position:fixed;inset:0;z-index:500;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(7,8,10,.86);overflow:auto}
+.frovb{position:relative;width:100%;max-width:420px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px 20px;box-shadow:0 18px 48px rgba(0,0,0,.5)}
+.frovb h2{margin:0 44px 10px 0;font-family:var(--display);font-size:28px;font-weight:600;line-height:1.15}
+.frovb p{margin:0 0 12px;font-size:15px;line-height:1.5}
+.frovb .frovm{color:var(--muted);font-size:14px}
+.frovx{position:absolute;top:12px;right:12px;width:36px;height:36px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--red-line);background:transparent;color:var(--red);cursor:pointer}
+.frovx svg{width:16px;height:16px}
+.frovy{display:block;width:100%;margin-top:18px;font-family:var(--sans);font-size:17px;font-weight:800;padding:18px 16px;border-radius:12px;border:0;cursor:pointer;background:#F2C230;color:#1a1500}

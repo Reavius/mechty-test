@@ -180,6 +180,41 @@ async function frPost(body){
   } catch (e) { return {error: "net"}; }
 }
 
+/* «Внимание»: если по времени смены температуры ещё не внесены — окно на каждой смене раздела (и при возвращении в приложение).
+   Начало смены — с 15:30 в чт–вс; конец — с 01:00 (чт, вс) или с 04:00 (пт, сб) до 14:00. «Не работали» не считается.
+   Нет связи с таблицей — молчим: непроверенные данные не повод тревожить */
+let frAttnLoad = 0;
+function frDue(){
+  if (!frSt || frEarly() || frSt.day !== frDayNow()) return null;
+  const day = frDayNow(), dow = new Date(day + "T12:00:00Z").getUTCDay();
+  if ([4, 5, 6, 0].indexOf(dow) < 0) return null;
+  const t = new Date(Date.now() + 5 * 3600e3), m = t.getUTCHours() * 60 + t.getUTCMinutes(), since = m >= 840 ? m : m + 1440;
+  const needS = since >= 930, needE = since >= ([4, 0].indexOf(dow) >= 0 ? 1500 : 1680), mo = frSt.m[day.slice(0, 7)] || {}, due = {s: 0, e: 0};
+  for (const f of FR){
+    if ((((mo[f.id] || {})[day]) || {}).off) continue;
+    const r = frRec(f.id, day);
+    if (needS && !r.s) due.s++;
+    if (needE && !f.room && !r.e) due.e++;
+  }
+  return due;
+}
+async function frAttn(){
+  if (!R || !me || sect === "fr" || !$("frAttn").hidden) return;
+  if (Date.now() - frAttnLoad > 60e3){ frAttnLoad = Date.now(); await frLoad(); }          // свежие данные — не чаще раза в минуту
+  if (frState !== "ok" || !R || sect === "fr" || !$("frAttn").hidden) return;
+  const d = frDue();
+  if (!d || !(d.s + d.e)) return;
+  $("frAttnL").textContent = "Не внесено: " + [d.s ? "начало смены — " + d.s : "", d.e ? "конец смены — " + d.e : ""].filter(Boolean).join(", ") + ".";
+  $("frAttn").hidden = false; $("frAttnGo").focus();
+}
+document.addEventListener("click", e => {
+  const c = e.target.closest && e.target.closest("#frAttnGo, #frAttnX");
+  if (!c) return;
+  $("frAttn").hidden = true;
+  if (c.id === "frAttnGo"){ showView("bt"); setSect("fr"); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) frAttn(); });
+
 /* показания — в таблицу по порядку: несколько от одного бармена (обход) — одним запросом, одно — как раньше;
    старый Apps Script без пачки — по одному. День закрылся, пока ждали связи, — не пройдёт и покажется отдельно */
 async function frFlush(){

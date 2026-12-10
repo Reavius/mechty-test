@@ -35,6 +35,7 @@ function setSect(s){
   if (s === "open" && R) ckInit();
   if (s === "rev" && R) rkindLoad();
   if (s === "mgr" && R) mgrInit();
+  if (s === "fr") $("frAttn").hidden = true;
   if (s === "fr" && R) frInit();
   if (s === "gr" && R) grInit();
   $("btTitle").innerHTML = SECT[s][0];
@@ -42,6 +43,7 @@ function setSect(s){
   document.querySelectorAll("#sect button").forEach(b =>
     b.setAttribute("aria-pressed", String(b.dataset.s === s)));
   try { localStorage.setItem("mechty-sect", s); } catch (e) {}
+  frAttn();                                                    // температуры не внесены — «Внимание» на каждой смене раздела
 }
 
 const qty = (v, u) => String(v).replace(".", ",") + '<small>' + esc(u) + '</small>';
