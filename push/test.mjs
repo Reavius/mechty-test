@@ -5,26 +5,26 @@ import webpush from "web-push";
 import { kindAt, plan } from "./send.mjs";
 
 const at = (h, m = 0) => new Date(Date.UTC(2026, 11, 10, h - 5, m));            // местное (Астана) → UTC
-assert.equal(kindAt(at(15, 30)), "s"); assert.equal(kindAt(at(22, 40)), "s"); assert.equal(kindAt(at(23, 0)), "");
-assert.equal(kindAt(at(1, 0)), ""); assert.equal(kindAt(at(3, 30)), ""); assert.equal(kindAt(at(4, 0)), "e"); assert.equal(kindAt(at(8, 0)), "e"); assert.equal(kindAt(at(9, 30)), ""); assert.equal(kindAt(at(14, 0)), "");
-
-/* день смены: чт 2026-12-10, пт 11-е, сб 12-е; пн 7-е, ср 9-е */
+/* день смены: чт 2026-12-10, пт 11-е, сб 12-е, вс 13-е; пн 7-е, вт 8-е, ср 9-е */
+const D = { mon: "2026-12-07", tue: "2026-12-08", wed: "2026-12-09", thu: "2026-12-10", fri: "2026-12-11", sat: "2026-12-12", sun: "2026-12-13" };
 const st = (day, o = {}) => ({ ok: true, work: true, day, total: 12, missS: ["a", "b", "c"], missE: ["a"], subs: [], ...o });
-const THU = "2026-12-10", FRI = "2026-12-11", SAT = "2026-12-12";
-assert.equal(plan(st(THU), at(16, 30)).kind, "s");
-assert.match(plan(st(THU), at(16, 30)).body, /начала смены: 3 точки/);
-assert.equal(plan(st(FRI), at(16, 30)).kind, "s"); assert.equal(plan(st(SAT), at(16, 30)).kind, "s");
-assert.equal(plan(st("2026-12-13"), at(16, 30)).kind, "s", "вечер воскресенья — начало смены");
-for (const d of ["2026-12-07", "2026-12-08", "2026-12-09"]) assert.equal(plan(st(d), at(16, 30)), null, "пн–ср — не работаем");
-assert.equal(plan(st("2026-12-13"), at(5, 0)), null, "утро пн (конец воскресной смены) — молчим");
-assert.match(plan(st(FRI), at(5, 0)).body, /конца смены: 1 точка/, "сб утром — конец пятничной смены");
-assert.equal(plan(st(SAT), at(7, 30)).kind, "e", "вс утром — конец субботней смены");
-assert.equal(plan(st(THU), at(5, 0)), null, "утро пт (конец четверга) — молчим");
-assert.equal(plan(st(FRI), at(2, 0)), null, "до 04:00 — молчим");
-assert.equal(plan(st(THU, { missS: [] }), at(16, 30)), null, "всё внесено — молчим");
-assert.equal(plan(st(FRI, { missE: [] }), at(5, 0)), null);
-assert.equal(plan(st(THU, { work: false }), at(16, 30)), null, "сервер сказал «не рабочий» — молчим");
-assert.equal(plan(st(THU), at(12, 0)), null, "вне окон — молчим");
+const kinds = (day, hh) => hh.map(([h, m]) => kindAt(at(h, m), day)).join("");
+
+/* начало смены: чт, пт, сб, вс вечером; пн–ср — нет */
+for (const d of [D.thu, D.fri, D.sat, D.sun]) { assert.equal(kindAt(at(15, 30), d), "s"); assert.equal(kindAt(at(22, 30), d), "s"); assert.equal(kindAt(at(22, 50), d), "s"); assert.equal(kindAt(at(23, 0), d), ""); }
+for (const d of [D.mon, D.tue, D.wed]) assert.equal(kindAt(at(16, 30), d) + kindAt(at(2, 0), d) + kindAt(at(5, 0), d), "", "пн–ср — тишина");
+/* конец смены пт и сб (утро сб и вс): 04:00–08:00 */
+for (const d of [D.fri, D.sat]) { assert.equal(kindAt(at(3, 30), d), ""); assert.equal(kindAt(at(4, 0), d), "e"); assert.equal(kindAt(at(8, 0), d), "e"); assert.equal(kindAt(at(9, 0), d), ""); assert.equal(kindAt(at(1, 0), d), "", "ночью смена ещё идёт"); }
+/* конец смены чт и вс (ночь пт и пн): 01:00–04:00 */
+for (const d of [D.thu, D.sun]) { assert.equal(kindAt(at(0, 30), d), ""); assert.equal(kindAt(at(1, 0), d), "e"); assert.equal(kindAt(at(4, 0), d), "e"); assert.equal(kindAt(at(4, 20), d), "e", "запуск GitHub с опозданием"); assert.equal(kindAt(at(5, 0), d), ""); assert.equal(kindAt(at(8, 0), d), ""); }
+assert.equal(kindAt(at(12, 0), D.thu), "", "днём — тишина");
+
+assert.match(plan(st(D.thu), at(16, 30)).body, /начала смены: 3 точки/);
+assert.match(plan(st(D.fri), at(5, 0)).body, /конца смены: 1 точка/);
+assert.equal(plan(st(D.thu), at(2, 0)).kind, "e"); assert.equal(plan(st(D.sun), at(3, 30)).kind, "e");
+assert.equal(plan(st(D.thu, { missS: [] }), at(16, 30)), null, "всё внесено — молчим");
+assert.equal(plan(st(D.fri, { missE: [] }), at(5, 0)), null);
+assert.equal(plan(st(D.thu, { work: false }), at(16, 30)), null, "журнал ещё не начался — молчим");
 assert.equal(plan({ ok: false }, at(16, 30)), null);
 
 /* пуш шифруется для подписки с настоящими P-256-ключами (как у телефона) */

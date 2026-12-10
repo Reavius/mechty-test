@@ -5,23 +5,30 @@ import webpush from "web-push";
 import { fileURLToPath } from "node:url";
 
 const OFFSET = 5 * 3600e3;                         // Астана
-const hourAt = d => new Date(d.getTime() + OFFSET).getUTCHours();
+const mins = d => { const t = new Date(d.getTime() + OFFSET); return t.getUTCHours() * 60 + t.getUTCMinutes(); };
 
-/* какое напоминание сейчас: «s» — начало смены (15:30–22:30), «e» — конец смены (04:00–08:00); расписание — в workflow, здесь только по часу,
-   чтобы опоздавший на минуты запуск GitHub всё равно попал в своё окно */
-export const kindAt = d => { const h = hourAt(d); return h >= 15 && h <= 22 ? "s" : h >= 4 && h <= 8 ? "e" : ""; };
-
-/* дни смен (0 — вс): начало — чт, пт, сб, вс; конец смены напоминаем только утром сб и вс — это смены пт и сб (день смены — пт, сб) */
-const START_DAYS = [4, 5, 6, 0], END_DAYS = [5, 6];
+/* График (Астана). День смены — как в журнале: открывается в 14:00, ночь и утро ещё относятся к нему.
+   Начало смены («s»): чт, пт, сб, вс вечером, 15:30–22:30 раз в час.
+   Конец смены («e»): пт и сб смены длятся до утра — напоминаем утром следующего дня с 04:00 до 08:00;
+   чт и вс закрываются в ту же ночь — с 01:00 до 04:00. Каждые 30 минут, пока не внесено. Пн–ср — тишина.
+   Расписание запусков — в workflow; здесь окна считаются по времени с запасом, чтобы опоздавший на минуты запуск GitHub не потерялся. */
+const START_DAYS = [4, 5, 6, 0], END_LATE = [5, 6], END_NIGHT = [4, 0];
 const dow = day => new Date(day + "T12:00:00Z").getUTCDay();
+export const kindAt = (now, day) => {
+  const m = mins(now), d = dow(day);
+  if (m >= 15 * 60 && m < 23 * 60) return START_DAYS.includes(d) ? "s" : "";
+  if (END_LATE.includes(d)) return m >= 240 && m < 9 * 60 ? "e" : "";
+  if (END_NIGHT.includes(d)) return m >= 55 && m < 270 ? "e" : "";
+  return "";
+};
 
 const word = (n, a, b, c) => { const m = n % 100, k = n % 10; return n + " " + (m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c); };
 
 /* что слать (или null): state — ответ Apps Script (pushState) */
 export function plan(state, now) {
   if (!state || !state.ok || !state.work) return null;
-  const kind = kindAt(now), d = dow(state.day);
-  if (kind === "s" ? !START_DAYS.includes(d) : kind === "e" ? !END_DAYS.includes(d) : true) return null;
+  const kind = kindAt(now, state.day);
+  if (!kind) return null;
   const miss = kind === "s" ? state.missS : state.missE;
   if (!miss || !miss.length) return null;
   return {
