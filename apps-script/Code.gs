@@ -4566,7 +4566,7 @@ function graph(p) {
    Рассылает отправитель (GitHub Actions, push/send.mjs): приходит со своим секретом PUSH_SECRET (Свойства скрипта), спрашивает
    состояние журнала (pushState) и удаляет подписки, которые перестали работать (pushDrop). Что считать «не внесено» —
    как на сайте: начало смены — у каждого холодильника и замера, конец — у каждого холодильника (у склада его нет);
-   «не работали» закрывает оба; только рабочие дни (чт–сб) и не раньше старта журнала. */
+   «не работали» закрывает оба; не раньше старта журнала; по каким дням слать — решает отправитель. */
 const PUSH_SHEET = "Пуш-подписки", PUSH_HEAD = ["Адрес", "p256dh", "auth", "Кто", "Когда"];
 function pushSecretOk(secret) {
   const want = PropertiesService.getScriptProperties().getProperty("PUSH_SECRET") || "", got = String(secret || "");
@@ -4617,7 +4617,7 @@ function pushUnsub(p) {
 }
 function pushState() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), day = frDayKey(), meta = frMeta();
-  const out = { ok: true, day: day, time: Utilities.formatDate(new Date(), TZ, "HH:mm"), work: frWork(day) && day >= FR_START, total: meta.length, missS: [], missE: [], subs: [] };
+  const out = { ok: true, day: day, time: Utilities.formatDate(new Date(), TZ, "HH:mm"), work: day >= FR_START,                                   // какие дни — решает отправитель (push/send.mjs), не FR_WORK журнала total: meta.length, missS: [], missE: [], subs: [] };
   if (out.work && meta.length) {
     const r = frRead(frSheet(ss), day.slice(0, 7), {});
     meta.forEach(f => {

@@ -11,8 +11,8 @@ const hourAt = d => new Date(d.getTime() + OFFSET).getUTCHours();
    чтобы опоздавший на минуты запуск GitHub всё равно попал в своё окно */
 export const kindAt = d => { const h = hourAt(d); return h >= 15 && h <= 22 ? "s" : h >= 4 && h <= 8 ? "e" : ""; };
 
-/* дни смен: начало — чт, пт, сб (так же рабочие дни журнала); конец смены напоминаем только утром сб и вс — это смены пт и сб (день смены — пт, сб) */
-const START_DAYS = [4, 5, 6], END_DAYS = [5, 6];
+/* дни смен (0 — вс): начало — чт, пт, сб, вс; конец смены напоминаем только утром сб и вс — это смены пт и сб (день смены — пт, сб) */
+const START_DAYS = [4, 5, 6, 0], END_DAYS = [5, 6];
 const dow = day => new Date(day + "T12:00:00Z").getUTCDay();
 
 const word = (n, a, b, c) => { const m = n % 100, k = n % 10; return n + " " + (m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c); };
