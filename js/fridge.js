@@ -459,27 +459,68 @@ function frSave(k){
   frDraw(); frFlush();
 }
 
-/* «Обход»: все точки одним списком в порядке FR_WALK — цифра с табло, «Далее» на клавиатуре, в конце «Сохранить всё».
+/* «Обход»: значения из прошлых подтверждённых измерений дают визуальный черновой ориентир ±0,5 °C.
+   Ориентир появляется в поле ТОЛЬКО после явного открытия обхода, в памяти DOM. При фокусе поле очищается для фактического замера.
+   Ориентир никогда не считается изменённым показанием, не попадает в очередь и не записывается в журнал.
    Пустое поле — пропустить (стереть внесённое — в карточке). У помещений один замер в день — он и в начале, и в конце. */
 const frWalkList = () => { const a = FR_WALK.map(frGet).filter(Boolean); return a.concat(FR.filter(f => a.indexOf(f) < 0)); };
 const frWk = f => f.room ? "s" : frWalk;
 /* какая смена открывается: с 14:00 до 22:00 — начало (внесённое видно в полях, даже когда у всех уже внесено),
    с 22:00 до 14:00 (закрытие и утро) — конец */
 const frWalkDef = () => { const h = new Date(Date.now() + 5 * 3600e3).getUTCHours(); return h >= 22 || h < 14 ? "e" : "s"; };
+/* Только в момент нажатия «Обход» создаём одноразовые подсказки для двух смен. Не обновляем от таймера / frLoad.
+   Пропуск неизвестного прошлого. Числа задаются десятыми, физический допустимый диапазон не расширяется. */
+let frWSeed = null;
+function frWGuess(previous, rng = Math.random){
+  if (typeof previous !== "number" || !Number.isFinite(previous) || previous < -40 || previous > 40) return null;
+  const delta = Math.min(10, Math.max(0, Math.floor(rng() * 11))) - 5;
+  return Math.max(-400, Math.min(400, Math.round(previous * 10) + delta)) / 10;
+}
+function frWMakeSeed(day){
+  const values = {};
+  for (const f of frWalkList()) for (const k of frKs(f)){
+    if (frRec(f.id, day)[k]) continue; // сегодняшнее реальное / ещё отправляемое значение важнее
+    const p = frPrev(f, k, day), g = frWGuess(p && p.x && p.x.t);
+    if (g !== null) values[f.id + "|" + k] = g;
+  }
+  return {day, values};
+}
 function frWalkOn(k){
+  frEnsure();
   frWalk = k || frWalkDef(); frId = ""; frM = "";
+  frWSeed = frWMakeSeed(frDayNow());
+  delete $("frWalk").dataset.k;
   const one = $("frOne"); one.innerHTML = ""; delete one.dataset.id;               // у карточки те же id (ФИО, подпись)
   frSigOpen = ""; frDraw(); window.scrollTo({top: $("secFr").offsetTop - 12});
 }
 function frWalkOff(){
-  frWalk = ""; const w = $("frWalk"); if (w){ w.innerHTML = ""; delete w.dataset.k; }
+  frWalk = ""; frWSeed = null; const w = $("frWalk"); if (w){ w.innerHTML = ""; delete w.dataset.k; }
   frSigOpen = "";
 }
 const frWIn = (f, h) => $((h ? "frWH-" : "frWT-") + f.id);
-const frWDirty = f => { const t = frWIn(f), h = frWIn(f, 1); return !!t && (t.value !== t.dataset.v || (!!h && h.value !== h.dataset.v)); };
-function frWSet(f){
-  const x = frRec(f.id, frDayNow())[frWk(f)], t = frWIn(f), h = frWIn(f, 1);
-  t.value = t.dataset.v = x ? frFmt(x.t) : "";
+const frWIsGuess = t => !!t && t.dataset.guess === "1";
+const frWText = t => t && !frWIsGuess(t) ? t.value : "";
+const frWDirty = f => { const t = frWIn(f), h = frWIn(f, 1); return !!t && (frWText(t) !== t.dataset.v || (!!h && h.value !== h.dataset.v)); };
+const frWPending = f => frWDirty(f) && !!(frWText(frWIn(f)).trim().replace(/^[-−]$/, "") || frWText(frWIn(f, 1)).trim());
+function frWClearGuess(t){
+  if (!frWIsGuess(t)) return false;
+  delete t.dataset.guess;
+  t.value = ""; t.style.color = "";
+  return true;
+}
+function frWInvalidate(){
+  const v = $("frWVerify"); if (v) v.checked = false;
+}
+function frWSet(f, initial = false){
+  const day = frDayNow(), x = frRec(f.id, day)[frWk(f)], t = frWIn(f), h = frWIn(f, 1);
+  const key = f.id + "|" + frWk(f), seed = initial && frWSeed && frWSeed.day === day ? frWSeed.values[key] : undefined;
+  if (initial && frWSeed && frWSeed.day === day) delete frWSeed.values[key]; // единожды, даже при переключении смены
+  if (x){ frWClearGuess(t); t.value = t.dataset.v = frFmt(x.t); }
+  else if (!initial && frWIsGuess(t)){ t.dataset.v = ""; } // фоновое обновление не перегенерирует
+  else{
+    frWClearGuess(t); t.value = t.dataset.v = "";
+    if (typeof seed === "number"){ t.value = frFmt(seed); t.dataset.guess = "1"; t.style.color = "var(--flag)"; }
+  }
   if (h) h.value = h.dataset.v = x && x.h != null ? frFmt(x.h) : "";
 }
 /* что в строке сейчас: внесено / ждёт отправки / вне нормы / неверное число — и подсказка «прошлое» в пустом поле */
@@ -487,10 +528,11 @@ function frWRow(f, err){
   const day = frDayNow(), k = frWk(f), x = frRec(f.id, day)[k], t = frWIn(f), h = frWIn(f, 1), st = $("frWS-" + f.id), row = t.closest(".frwrow");
   const p = frPrev(f, k, day);
   t.placeholder = frPrevPh(p); if (h) h.placeholder = frPrevPh(p, 1);
-  const dirty = frWDirty(f), tv = t.value.trim().replace(/^[-−]$/, ""), hv = h ? h.value.trim() : "";
+  const dirty = frWDirty(f), tv = frWText(t).trim().replace(/^[-−]$/, ""), hv = h ? h.value.trim() : "";
   const tn = tv ? frNum(tv, -40, 40) : null, hn = hv ? frNum(hv, 0, 100) : null;
   let m = "";
   if (err) m = '<span class="bad">' + esc(err) + '</span>';
+  else if (frWIsGuess(t)) m = '<span class="frpend">Ориентир, не замер.</span> Нажмите поле и введите показание с табло; неподтверждённое не сохранится.';
   else if (dirty && (tv || hv)){
     m = tv && tn === null ? '<span class="bad">Проверьте температуру — например, 4,1 или −18</span>' : hv && hn === null ? '<span class="bad">Влажность — число от 0 до 100</span>' :
       !tv ? '<span class="bad">Сначала температура</span>' : (x ? "исправит внесённое" : "к сохранению") +
@@ -508,9 +550,12 @@ function frWRow(f, err){
   row.classList.toggle("done", !!x && !dirty); row.classList.toggle("dirty", dirty && !!(tv || hv));
 }
 function frWBtn(){
-  const list = frWalkList(), day = frDayNow(), n = list.filter(f => { const t = frWIn(f), h = frWIn(f, 1); return frWDirty(f) && (t.value.trim() || (h && h.value.trim())); }).length;
-  const got = list.filter(f => frRec(f.id, day)[frWk(f)]).length, b = $("frWSave");
-  b.disabled = !n; b.textContent = n ? "Сохранить всё · " + n : got === list.length ? "Всё внесено ✓" : "Сохранить всё";
+  const list = frWalkList(), day = frDayNow(), n = list.filter(frWPending).length;
+  const got = list.filter(f => frRec(f.id, day)[frWk(f)]).length, b = $("frWSave"), v = $("frWVerify"), fio = $("frFio").value;
+  const signed = FR_FIO.includes(fio) && !!frSigsNow()[fio];
+  if (v){ v.disabled = !n || !signed; if (v.disabled) v.checked = false; }
+  b.disabled = !n || !signed || !v || !v.checked;
+  b.textContent = n ? "Сохранить проверенные · " + n : got === list.length ? "Всё внесено ✓" : "Сохранить всё";
   b.classList.toggle("done", !n && got === list.length);
   $("frWGot").textContent = "внесено " + got + " из " + list.length;
 }
@@ -536,12 +581,13 @@ function frWalkDraw(){
       '<div class="modes frwk" role="group" aria-label="Смена">' + [["s", "Начало смены"], ["e", "Конец смены"]].map(([k, t]) =>
         '<button type="button" data-wk="' + k + '" aria-pressed="' + (k === frWalk) + '">' + t + '</button>').join("") + '</div>' +
       '<p class="frtoday">День — <b>' + frWdDay(day) + '</b>, вносить и править можно до 14:00.' + (frMorning() ? " <b>Сейчас утро — это ещё вчерашний день</b>: сюда конец его смены." : "") +
-      ' Смотрите на табло и вписывайте цифру — «Далее» на клавиатуре (на iPhone — стрелка над ней) переходит к следующему. Серым — прошлое показание той же смены (на открытии — прошлое начало, на закрытии — прошлый конец), оно не вносится. Пустое поле — пропустить. У помещений один замер за день.</p>' +
+      ' Смотрите на табло и вписывайте цифру — «Далее» на клавиатуре (на iPhone — стрелка над ней) переходит к следующему. При открытии обхода в незаполненных полях — только ориентир ±0,5 °C от прошлого показания той же смены. Он исчезает при нажатии поля: введите реальное измерение. Нетронутый ориентир и пустое поле не сохраняются. Влажность вводится вручную. У помещений один замер за день.</p>' +
       '<label class="label" for="frFio">ФИО</label><select id="frFio"><option value="">— выберите —</option>' +
         FR_FIO.map(x => '<option' + (x === fio ? " selected" : "") + '>' + x + '</option>').join("") + '</select><div id="frSigOne"></div>' + rows + '</div></div>' +
-      '<div class="frwfoot"><button type="button" class="wogo" id="frWSave">Сохранить всё</button><p class="frwho" id="frWMsg" role="status"></p>' +
+      '<div class="frwfoot"><label class="frwho" for="frWVerify"><input id="frWVerify" type="checkbox" disabled> Проверил фактические показания с табло; выбраны моя фамилия и существующая подпись.</label>' +
+        '<button type="button" class="wogo" id="frWSave" disabled>Сохранить всё</button><p class="frwho" id="frWMsg" role="status"></p>' +
         '<button type="button" class="link" id="frWBack">← Выйти из обхода</button></div>';
-    list.forEach(frWSet);
+    list.forEach(f => frWSet(f, true));
   } else list.forEach(f => { if (!frWDirty(f)) frWSet(f); });
   list.forEach(f => frWRow(f));
   frWBtn(); frSigOneDraw();
@@ -549,9 +595,13 @@ function frWalkDraw(){
 function frWalkSave(){
   const day = frDayNow(), fio = $("frFio").value, msg = $("frWMsg"), items = [];
   const say = (m, ok) => { msg.innerHTML = ok ? esc(m) : '<span class="bad">' + esc(m) + '</span>'; };
+  if ($("frWalk").dataset.k !== frWalk + "|" + day) { frDraw(); return say("День или смена изменились. Проверьте показания заново."); }
+  if (!FR_FIO.includes(fio)){ $("frFio").focus(); return say("Выберите ФИО."); }
+  if (!frSigsNow()[fio]) return say("Для выбранного ФИО нужен существующий образец подписи.");
+  if (!$("frWVerify").checked) return say("Подтвердите проверку фактических показаний.");
   for (const f of frWalkList()){
     if (!frWDirty(f)) continue;
-    const tv = frWIn(f).value.trim().replace(/^[-−]$/, ""), hv = f.room ? frWIn(f, 1).value.trim() : "";
+    const tv = frWText(frWIn(f)).trim().replace(/^[-−]$/, ""), hv = f.room ? frWIn(f, 1).value.trim() : "";
     if (!tv && !hv) continue;                                               // пустое — пропустить
     const bad = m => { frWRow(f, m); frWIn(f).focus(); say("Проверьте: " + (f.room ? f.n + " — температура и влажность" : f.n) + "."); return true; };
     if (!tv) return bad("Сначала температура.");
@@ -562,16 +612,17 @@ function frWalkSave(){
     items.push({id: f.id, k: frWk(f), t: String(t), h: h === null ? "" : String(h)});
   }
   if (!items.length) return say("Нечего сохранять — впишите показания с табло.");
-  if (!fio){ $("frFio").focus(); return say("Выберите ФИО."); }
   if (!me) return;
   const q = ckj(FRQ, []).filter(x => frSending.indexOf(x.n) >= 0 || !items.some(it => it.id === x.id && it.k === x.k && x.d === day)), at = Date.now();
   items.forEach(it => q.push(Object.assign(it, {f: fio, w: me.name, d: day, at, n: Math.random()})));
   cks(FRQ, q); buzz(14);
+  try { localStorage.setItem(FRF, fio); } catch (e) {}
+  frWInvalidate();
   items.forEach(it => frWSet(frGet(it.id)));
   say("Сохранено: " + items.length + " ✓ — уходит в таблицу.", true);
   frDraw(); frFlush();
 }
-const frWalkDirty = () => frWalk && frWalkList().some(f => { const t = frWIn(f), h = frWIn(f, 1); return frWDirty(f) && (t.value.trim() || (h && h.value.trim())); });
+const frWalkDirty = () => frWalk && frWalkList().some(frWPending);
 
 /* QR: ссылка на холодильник; наклейка — одна или все на листе A4 */
 const frUrl = id => location.origin + location.pathname + "#fridge-" + id;
@@ -716,9 +767,11 @@ $("frWalk").addEventListener("click", e => {
     buzz(8); frWalk = wk.dataset.wk; delete $("frWalk").dataset.k; frDraw(); return;
   }
   if (pm){
-    const f = frGet(pm.dataset.wpm), t = frWIn(f), v = t.value.trim();
+    const f = frGet(pm.dataset.wpm), t = frWIn(f);
+    frWClearGuess(t); // не превращать ориентир в замер кнопкой ±
+    const v = t.value.trim();
     t.value = /^[-−]/.test(v) ? v.replace(/^[-−]\s*/, "") : "−" + v;
-    t.focus(); frWRow(f); frWBtn(); return;
+    frWInvalidate(); t.focus(); frWRow(f); frWBtn(); return;
   }
   if (e.target.closest("#frWSave")) return frWalkSave();
   if (e.target.closest("#frWBack")){
@@ -729,13 +782,17 @@ $("frWalk").addEventListener("click", e => {
 $("frWalk").addEventListener("input", e => {
   const t = e.target, row = t.closest && t.closest(".frwrow");
   if (t.tagName !== "INPUT" || !row) return;
+  frWClearGuess(t); // защита и при autofill / вводе без стандартного focusin
+  frWInvalidate();
   if (/^frWT-/.test(t.id) && /^\d[\d.,]*[-−]$/.test(t.value)) t.value = "−" + t.value.slice(0, -1);   // курсор встал перед минусом
   frWRow(frGet(row.dataset.id)); frWBtn();
   $("frWMsg").textContent = "";
 });
 $("frWalk").addEventListener("focusin", e => {
   const t = e.target, row = t.closest && t.closest(".frwrow");                // морозильник: минус сразу в поле
-  if (!row || !/^frWT-/.test(t.id) || t.value || !(frGet(row.dataset.id) || {}).frz) return;
+  if (!row || !/^frWT-/.test(t.id)) return;
+  if (frWClearGuess(t)){ frWInvalidate(); frWRow(frGet(row.dataset.id)); frWBtn(); }
+  if (t.value || !(frGet(row.dataset.id) || {}).frz) return;
   t.value = "−";
   setTimeout(() => { try { if (t.value === "−") t.setSelectionRange(1, 1); } catch (e2) {} }, 0);
 });
@@ -752,7 +809,8 @@ $("frWalk").addEventListener("keydown", e => {
   else { e.target.blur(); $("frWSave").scrollIntoView({block: "center", behavior: "smooth"}); }
 });
 $("frWalk").addEventListener("change", e => {
-  if (e.target.id === "frFio"){ try { localStorage.setItem(FRF, e.target.value); } catch (e2) {} frSigOpen = ""; frSigOneDraw(); }
+  if (e.target.id === "frFio"){ frWInvalidate(); frSigOpen = ""; frSigOneDraw(); frWBtn(); }
+  if (e.target.id === "frWVerify") frWBtn();
 });
 $("frLostX").addEventListener("click", () => { frLost = []; frDraw(); });
 $("frStick").addEventListener("click", () => { if (window.qrcode){ buzz(8); frDownload(frSheetCanvas(), "QR-holodilniki-A4.png"); } });
@@ -1014,6 +1072,7 @@ function frSigOneDraw(){
   root.innerHTML = fio && !has ? '<p class="frsgask">У «' + esc(fio) + '» ещё нет образца подписи для журнала. <button type="button" class="link" data-sg="' + esc(fio) + '">Расписаться</button></p>' +
     (frSigOpen === fio ? frSigPadHtml(fio) : "") : "";
   frSigPadInit(root.querySelector(".frsigpad"));
+  if (frWalk && $("frWSave")) frWBtn();
 }
 const frSigRedraw = () => frId || frWalk ? frSigOneDraw() : frSigsDraw();
 async function frSigSave(box){
@@ -1042,3 +1101,4 @@ $("secFr").addEventListener("click", e => {
   if (b.dataset.sgcx){ frSigOpen = ""; frSigRedraw(); return; }
   if (b.dataset.sgsave) frSigSave(box);
 });
+
