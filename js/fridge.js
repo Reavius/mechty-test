@@ -150,11 +150,15 @@ function frRec(id, day){
 /* прошлое показание той же смены — начало к началу, конец к концу (у помещений — прошлый замер): подсказка серым
    в пустом поле, не сохраняется и не вносится. В первые дни месяца нужен прошлый месяц — догружается один раз */
 const frPrevM = m => { const [y, mo] = m.split("-").map(Number); return new Date(Date.UTC(y, mo - 2, 1)).toISOString().slice(0, 7); };
-function frPrev(f, k, day){
+function frPrevLoaded(f, k, day){
   for (const m of Object.keys(frSt.m).sort().reverse()){
     const r = frSt.m[m][f.id] || {};
     for (const d of Object.keys(r).filter(d => d < day).sort().reverse()) if (r[d][k]) return {x: r[d][k], d, k};
   }
+  return null;
+}
+function frPrev(f, k, day){
+  const p = frPrevLoaded(f, k, day); if (p) return p;
   const pm = frPrevM(day.slice(0, 7));
   if (pm >= FR_FROM && !frSt.m[pm] && !frAsk[pm] && frState !== "net"){ frAsk[pm] = 1; setTimeout(() => frLoad(pm), 0); }
   return null;
@@ -470,7 +474,7 @@ const frWk = f => f.room ? "s" : frWalk;
 const frWalkDef = () => { const h = new Date(Date.now() + 5 * 3600e3).getUTCHours(); return h >= 22 || h < 14 ? "e" : "s"; };
 /* Только в момент нажатия «Обход» создаём одноразовые подсказки для двух смен. Не обновляем от таймера / frLoad.
    Пропуск неизвестного прошлого. Числа задаются десятыми, физический допустимый диапазон не расширяется. */
-let frWSeed = null;
+let frWSeed = null, frWOpening = null;
 function frWGuess(previous, rng = Math.random){
   if (typeof previous !== "number" || !Number.isFinite(previous) || previous < -40 || previous > 40) return null;
   const delta = Math.min(10, Math.max(0, Math.floor(rng() * 11))) - 5;
@@ -480,15 +484,47 @@ function frWMakeSeed(day){
   const values = {};
   for (const f of frWalkList()) for (const k of frKs(f)){
     if (frRec(f.id, day)[k]) continue; // сегодняшнее реальное / ещё отправляемое значение важнее
-    const p = frPrev(f, k, day), g = frWGuess(p && p.x && p.x.t);
+    const p = frPrevLoaded(f, k, day), g = frWGuess(p && p.x && p.x.t);
     if (g !== null) values[f.id + "|" + k] = g;
   }
   return {day, values};
 }
+/* Отдельное чтение: не вызывает frLoad/frFlush и не отправляет очередь.
+   При медленной сети ждём не больше 4 секунд; без истории поле остаётся пустым. */
+function frWReadMonth(m){
+  let timer;
+  return Promise.race([
+    frPost({fr: "get", m}).catch(() => null),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), 4000); })
+  ]).finally(() => clearTimeout(timer));
+}
 function frWalkOn(k){
   frEnsure();
-  frWalk = k || frWalkDef(); frId = ""; frM = "";
-  frWSeed = frWMakeSeed(frDayNow());
+  if (frWOpening || frWalk) return;
+  const day = frDayNow(), shift = k || frWalkDef(), month = day.slice(0, 7), prev = frPrevM(month);
+  const missing = frWalkList().some(f => frKs(f).some(slot =>
+    !frRec(f.id, day)[slot] && !frPrevLoaded(f, slot, day)));
+  if (!TOKEN || !me || (!missing && frSt.m[month])) return frWOpenNow(shift, day);
+  // Нажатие уже состоялось: дождаться доступной истории ДО единственной генерации.
+  const ticket = {}, actor = me, token = TOKEN, button = $("frWalkGo"), label = button.textContent;
+  frWOpening = ticket; button.disabled = true; button.textContent = "Загружаем историю…";
+  const months = [month];
+  if (prev >= FR_FROM && !frSt.m[prev]) months.push(prev);
+  const before = months.map(m => frSt.m[m]);
+  return Promise.all(months.map(frWReadMonth)).then(results => {
+    if (frWOpening !== ticket || me !== actor || TOKEN !== token || sect !== "fr" || frId || frDayNow() !== day) return;
+    results.forEach((d, i) => {
+      // Не заменяем более свежий месяц, если его обновил обычный запрос.
+      if (d && d.ok && d.m === months[i] && d.day && d.r && frSt.m[d.m] === before[i]) frPut(d);
+    });
+    frWOpenNow(shift, day);
+  }).finally(() => {
+    if (frWOpening === ticket){ frWOpening = null; button.disabled = false; button.textContent = label; }
+  });
+}
+function frWOpenNow(k, day){
+  frWalk = k; frId = ""; frM = "";
+  frWSeed = frWMakeSeed(day);
   delete $("frWalk").dataset.k;
   const one = $("frOne"); one.innerHTML = ""; delete one.dataset.id;               // у карточки те же id (ФИО, подпись)
   frSigOpen = ""; frDraw(); window.scrollTo({top: $("secFr").offsetTop - 12});
@@ -526,7 +562,7 @@ function frWSet(f, initial = false){
 /* что в строке сейчас: внесено / ждёт отправки / вне нормы / неверное число — и подсказка «прошлое» в пустом поле */
 function frWRow(f, err){
   const day = frDayNow(), k = frWk(f), x = frRec(f.id, day)[k], t = frWIn(f), h = frWIn(f, 1), st = $("frWS-" + f.id), row = t.closest(".frwrow");
-  const p = frPrev(f, k, day);
+  const p = frPrevLoaded(f, k, day);
   t.placeholder = frPrevPh(p); if (h) h.placeholder = frPrevPh(p, 1);
   const dirty = frWDirty(f), tv = frWText(t).trim().replace(/^[-−]$/, ""), hv = h ? h.value.trim() : "";
   const tn = tv ? frNum(tv, -40, 40) : null, hn = hv ? frNum(hv, 0, 100) : null;
@@ -541,6 +577,7 @@ function frWRow(f, err){
   else if (x) m = (x.pend ? '<span class="frpend">ждёт отправки</span> · ' : "✓ ") + "внесено " + esc(x.at || "") + " · " + esc(x.f) +
     (frBad(f, x) ? ' · <span class="bad">вне нормы — сообщите менеджеру</span>' : "");
   else if (p) m = "серым — " + (f.room ? "прошлый замер" : k === "s" ? "прошлое начало смены" : "прошлый конец смены") + ", " + frWdDay(p.d);   // откуда подсказка
+  else m = "Нет прошлого замера этой смены. Введите показание с табло.";
   st.innerHTML = m;
   /* в конце смены — что внесли в начале (у помещений один замер — он и так в полях) */
   const ow = $("frWO-" + f.id), o = !f.room && k === "e" ? frRec(f.id, day).s : null;
@@ -557,7 +594,7 @@ function frWBtn(){
   b.disabled = !n || !signed || !v || !v.checked;
   b.textContent = n ? "Сохранить проверенные · " + n : got === list.length ? "Всё внесено ✓" : "Сохранить всё";
   b.classList.toggle("done", !n && got === list.length);
-  $("frWGot").textContent = "внесено " + got + " из " + list.length;
+  $("frWGot").textContent = "внесено " + got + " из " + list.length + " · ориентиров " + list.filter(f => frWIsGuess(frWIn(f))).length;
 }
 function frWalkDraw(){
   const box = $("frWalk"), day = frDayNow(), list = frWalkList(), key = frWalk + "|" + day;
